@@ -1,0 +1,79 @@
+name: 打包 Android APK（云端 Linux，无需本机装 Ubuntu）
+
+on:
+  workflow_dispatch: # 在 GitHub 网页 → Actions → 本工作流 → Run workflow 手动触发
+  push:
+    branches: [main, master]
+    paths:
+      - "pda_app/**"
+      - ".github/workflows/build-apk.yml"
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - name: 1. 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 2. 安装 Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: 3. 安装 Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 4. 安装系统编译依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git zip unzip autoconf libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 \
+            cmake libffi-dev libssl-dev automake autopoint gettext \
+            build-essential ccache \
+            libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev libsdl2-ttf-dev \
+            libgstreamer1.0-dev gstreamer1.0-plugins-base \
+            libgles2-mesa-dev libgl1-mesa-dev
+
+      - name: 5. 缓存 buildozer 下载目录（SDK / NDK / Gradle）
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            ~/.gradle
+          key: buildozer-${{ runner.os }}-${{ hashFiles('pda_app/buildozer.spec') }}
+          restore-keys: |
+            buildozer-${{ runner.os }}-
+
+      - name: 6. 安装 buildozer
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install "cython<3" "buildozer==1.5.0"
+          buildozer --version
+
+      - name: 7. 编译 debug APK
+        working-directory: pda_app
+        env:
+          TERM: dumb
+        run: |
+          buildozer -v android debug 2>&1 | tee build.log
+          ls -lh bin/
+
+      - name: 8. 上传 APK（Actions 页面底部 Artifacts 下载）
+        uses: actions/upload-artifact@v4
+        with:
+          name: dtubinding-apk
+          path: pda_app/bin/*.apk
+          if-no-files-found: error
+
+      - name: 9. 失败时也保存完整日志（便于排查）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: pda_app/build.log
+          if-no-files-found: ignore

@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>加弹挂丝扫码绑定锭位号 - 表格列表</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --line:#dfe3e8; --text:#1f2733; --muted:#67748a; --blue:#2563eb; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text); font:14px/1.5 "Microsoft YaHei", Arial, sans-serif; }
+  h1 { font-size:20px; margin:0 0 16px; font-weight:600; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .filters { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .filters input, .filters select { padding:7px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  button { padding:7px 14px; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; font:inherit; }
+  button.primary { background:var(--blue); border-color:var(--blue); color:#fff; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; }
+  th { background:#eef2f7; font-weight:600; }
+  tr:hover td { background:#fafbfd; }
+  .btn-link { color:var(--blue); border:none; background:none; padding:2px 6px; text-decoration:underline; }
+  .empty { color:var(--muted); text-align:center; padding:32px; }
+  #preview { overflow:auto; max-height:60vh; }
+  .modal { position:fixed; inset:0; background:rgba(15,23,42,.45); display:none; align-items:center; justify-content:center; padding:24px; }
+  .modal.show { display:flex; }
+  .modal .box { background:#fff; border-radius:10px; padding:18px; width:min(1100px, 96vw); }
+  .modal h2 { font-size:16px; margin:0 0 12px; }
+</style>
+</head>
+<body>
+<h1>加弹挂丝扫码绑定锭位号 · 表格列表</h1>
+
+<div class="panel filters">
+  <label>机台号 <input id="f_machine" style="width:100px"></label>
+  <label>锭位数
+    <select id="f_spindle"><option value="">全部</option><option>384</option><option>288</option><option>192</option><option>240</option></select>
+  </label>
+  <label>开始日期 <input id="f_from" type="date"></label>
+  <label>结束日期 <input id="f_to" type="date"></label>
+  <label>操作员 <input id="f_operator" style="width:100px"></label>
+  <button class="primary" onclick="load()">查询</button>
+  <button onclick="reset()">重置</button>
+  <span id="count" style="color:var(--muted);margin-left:auto"></span>
+</div>
+
+<div class="panel" style="padding:0;overflow:auto">
+  <table>
+    <thead><tr>
+      <th>机台号</th><th>机型（锭位数）</th><th>挂丝日期</th><th>操作员</th>
+      <th>总锭数</th><th>已扫数</th><th>完成率</th><th>上传时间</th><th>文件名</th><th>操作</th>
+    </tr></thead>
+    <tbody id="list"><tr><td colspan="10" class="empty">加载中…</td></tr></tbody>
+  </table>
+</div>
+
+<div class="modal" id="modal">
+  <div class="box">
+    <h2 id="modal_title">表格预览</h2>
+    <div id="preview"></div>
+    <div style="margin-top:12px;text-align:right">
+      <button onclick="closeModal()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+async function load() {
+  const q = new URLSearchParams();
+  ['machine','spindle','from','to','operator'].forEach(k => {
+    const v = $('f_' + k).value.trim();
+    if (v) q.set(k === 'spindle' ? 'spindle_count' : k === 'from' ? 'date_from' : k === 'to' ? 'date_to' : k, v);
+  });
+  const res = await fetch('/api/tasks?' + q.toString());
+  const data = await res.json();
+  const items = data.items || [];
+  $('count').textContent = '共 ' + items.length + ' 张表';
+  $('list').innerHTML = items.length ? items.map(t => `
+    <tr>
+      <td>${esc(t.machine_code)}</td><td>${esc(t.spindle_count)} 锭</td>
+      <td>${esc((t.created_at || '').slice(0,10))}</td><td>${esc(t.operator)}</td>
+      <td>${t.spindle_count}</td><td>${t.scanned_count}</td><td>${esc(t.complete_rate)}</td>
+      <td>${esc(t.uploaded_at)}</td><td>${esc(t.file_name)}</td>
+      <td>
+        <button class="btn-link" onclick="preview('${t.id}','${esc(t.machine_code)}')">预览</button>
+        <button class="btn-link" onclick="location.href='/api/tasks/${t.id}/download'">下载</button>
+      </td>
+    </tr>`).join('') : '<tr><td colspan="10" class="empty">暂无上传的表格</td></tr>';
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function reset() { ['f_machine','f_spindle','f_from','f_to','f_operator'].forEach(id => $(id).value = ''); load(); }
+async function preview(id, machine) {
+  const res = await fetch('/api/tasks/' + id);
+  const t = await res.json();
+  $('modal_title').textContent = `${machine} · ${t.spindle_count} 锭 · 共 ${(t.bindings || []).length} 条绑定明细`;
+  const cols = ['spindle_no','side','column_no','layer_no','batch','spec','winder_position','date_text','drop_no','qr_raw','scanned_at'];
+  const labels = ['加弹机锭位号','内外侧','列号','层号','批号','规格','卷绕机锭位号','日期','落次','二维码原文','扫码时间'];
+  const rows = (t.bindings || []).slice().sort((a,b) => a.spindle_no - b.spindle_no);
+  $('preview').innerHTML = `<table><thead><tr>${labels.map(l => '<th>' + l + '</th>').join('')}</tr></thead><tbody>` +
+    rows.map(r => '<tr>' + cols.map(c => '<td>' + esc(r[c]) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+  $('modal').classList.add('show');
+}
+function closeModal() { $('modal').classList.remove('show'); }
+load();
+setInterval(load, 30000);
+</script>
+</body>
+</html>

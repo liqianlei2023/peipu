@@ -1,0 +1,18 @@
+# 本地运行产物与缓存，不提交到 Git / 不参与打包
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# PDA 本地数据、打包缓存与产物
+pda_app/data/
+pda_app/.buildozer/
+pda_app/bin/
+pda_app/build.log
+
+# 电脑端网页服务运行数据（上传的记录与表格）
+server/data/
+
+# 测试生成目录
+测试数据/
+示例输出/

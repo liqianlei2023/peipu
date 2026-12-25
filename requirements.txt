@@ -1,0 +1,7 @@
+# 电脑端服务：零第三方依赖，仅需 Python 3.10+ 标准库，无需安装本文件任何包
+
+# PDA 端（可选）：安装后导出 .xlsx；未安装时自动降级为 CSV，核心功能不受影响
+openpyxl>=3.1
+
+# PDA 打包 APK 时（WSL2/Linux 环境）由 buildozer 自动安装
+# kivy / pyjnius / buildozer 见 pda_app/buildozer.spec 的 requirements
