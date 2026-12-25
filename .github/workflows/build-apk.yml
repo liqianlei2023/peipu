@@ -87,14 +87,24 @@ jobs:
           ls -la pda_app || true
           echo "--- bin 目录 ---"
           ls -la pda_app/bin 2>/dev/null || echo "bin 目录不存在"
-          if [ -f pda_app/build.log ]; then
-            echo "--- build.log 末尾 40 行 ---"
-            tail -n 40 pda_app/build.log
-            echo "=== 以下为注入到 GitHub 注解的关键报错 ==="
-            tail -n 25 pda_app/build.log | tr -d '\r' | sed 's/^/::error::/' | cut -c1-600
-          else
+          LOG=pda_app/build.log
+          if [ ! -f "$LOG" ]; then
             echo "::error::未找到 pda_app/build.log，buildozer 可能在启动前就失败"
+            exit 0
           fi
+          # buildozer 失败时会在末尾打印 "# Command failed: ..." 和一大段 ENVIRONMENT 变量表，
+          # 真正的编译报错在 Command failed 之前，因此截取它前面 25 行合并成一条注解
+          LN=$(grep -n "Command failed" "$LOG" | tail -n 1 | cut -d: -f1)
+          if [ -n "$LN" ]; then
+            START=$((LN - 25)); [ "$START" -lt 1 ] && START=1
+            MSG=$(sed -n "${START},${LN}p" "$LOG" | tr -d '\r' | sed 's/[[:space:]]\+/ /g' | tr '\n' '|' | cut -c1-3500)
+            echo "::error::COMMAND_FAILED_CONTEXT: ${MSG}"
+          else
+            MSG=$(tail -n 30 "$LOG" | tr -d '\r' | sed 's/[[:space:]]\+/ /g' | tr '\n' '|' | cut -c1-3500)
+            echo "::error::BUILD_LOG_TAIL: ${MSG}"
+          fi
+          echo "--- 日志中疑似报错的行 ---"
+          grep -n -i -E "error|traceback|exception|failed|could not|no such" "$LOG" | grep -v -E "^[0-9]+:# +[A-Z_]+ = " | tail -n 30 | cut -c1-260 || true
 
       - name: 10. 失败时也保存完整日志（便于排查）
         if: failure()
