@@ -14,7 +14,8 @@ android.minapi = 28
 android.sdk = 33
 android.ndk = 25b
 android.archs = arm64-v8a, armeabi-v7a
-android.keystore = false
+# 云端/无人值守构建必须为 True：否则 buildozer 会打印 SDK 许可全文并等待键盘输入 y，CI 中直接失败
+android.accept_sdk_license = True
 p4a.branch = master
 
 [buildozer]
