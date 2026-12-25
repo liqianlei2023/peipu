@@ -12,6 +12,8 @@ jobs:
   build-apk:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
+    permissions:
+      contents: write   # 供最后一步把 APK 发布成 Release 附件（可直接下载）
     steps:
       - name: 1. 拉取代码
         uses: actions/checkout@v4
@@ -121,6 +123,21 @@ jobs:
           name: dtubinding-apk
           path: pda_app/bin/*.apk
           if-no-files-found: error
+
+      - name: 8b. 发布 APK 到 Release（可直接下载）
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="apk-${{ github.run_number }}"
+          APK=$(ls pda_app/bin/*.apk | head -n 1)
+          echo "发布 $APK 为 Release $TAG"
+          gh release create "$TAG" "$APK" \
+            --repo "${{ github.repository }}" \
+            --title "APK 打包产物 #${{ github.run_number }}" \
+            --notes "由 GitHub Actions 自动打包的 debug APK（commit ${{ github.sha }}）" \
+            || gh release upload "$TAG" "$APK" --repo "${{ github.repository }}" --clobber
 
       - name: 9. 失败时把关键报错写入注解（便于快速定位）
         if: failure()

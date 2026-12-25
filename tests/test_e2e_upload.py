@@ -71,7 +71,7 @@ class TestE2E(unittest.TestCase):
                     saved = tmp / ("downloaded" + Path(items[0]["file_name"]).suffix)
                     saved.write_bytes(content)
                     rows = read_table_rows(saved)
-                    self.assertEqual(len(rows), 68)
+                    self.assertEqual(len(rows), 70)
                     self.assertEqual(rows[0][0], "原丝锭位记录跟踪表")
                     self.assertIn("机号：A03", rows[1][0])
                     self.assertIn("投丝日期：2026/12/20", rows[1][0])

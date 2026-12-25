@@ -106,10 +106,13 @@ class BindingApp(App):
 
     def dispatch_scan(self, text: str) -> None:
         """把扫码结果交给当前扫码页处理，并给出震动反馈。"""
+        # 仅在扫码页且非暂停状态才处理，避免在其它页面误扫静默绑定到旧任务
+        if self.sm.current != "scan":
+            return
         screen = self.sm.get_screen("scan")
         if hasattr(screen, "on_scan"):
-            screen.on_scan(text)
-            vibrate()
+            if screen.on_scan(text):
+                vibrate()
 
     def _auto_sync(self, dt) -> None:
         if self._syncing or not self.server_url:

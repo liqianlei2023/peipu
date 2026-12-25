@@ -92,9 +92,12 @@ def build_form_rows(task: dict, bindings: list[dict], include_unbound: bool = Tr
         data_row: list[str] = []
         for block_idx in range(blocks):
             spindle_no = block_idx * BLOCK_SIZE + row_no + 1
-            b = bound.get(spindle_no) if spindle_no <= total else None
+            # 超过总锭数的格子（如 288 锭会多出 289~320）不写锭号，避免统计员误判为漏扫
+            if spindle_no > total:
+                data_row.extend(["", "", ""])
+                continue
+            b = bound.get(spindle_no)
             if b is None and not include_unbound:
-                # 保留锭号列结构，仅清空绑定内容
                 data_row.extend([str(spindle_no), "", ""])
             else:
                 data_row.extend([
@@ -104,10 +107,11 @@ def build_form_rows(task: dict, bindings: list[dict], include_unbound: bool = Tr
                 ])
         rows.append(data_row)
 
-    footer_row: list[str] = []
-    for block_idx in range(blocks):
-        footer_row.extend([FOOTER_LABELS[block_idx % len(FOOTER_LABELS)], "", ""])
-    rows.append(footer_row)
+    # 末行落筒信息：每个区块都重复 3 个标签（第一批落筒日期时间 / 落筒班别班次 / 第一批落筒重量），
+    # 每个标签占一行、跨所有区块，与纸质表单一致，便于后续手填。
+    for label in FOOTER_LABELS:
+        footer_row = [label] + [""] * (cols - 1)
+        rows.append(footer_row)
     return rows
 
 
@@ -193,19 +197,23 @@ def export_excel(task: dict, bindings: list[dict], output_dir: str | Path,
     blocks = block_count(int(task["spindle_count"]))
     cols = blocks * 3
     last_col = get_column_letter(cols)
-    last_row = 3 + BLOCK_SIZE + 1  # 标题/信息/表头 + 64 行数据 + 末行落筒信息
+    footer_rows = len(FOOTER_LABELS)  # 末尾落筒信息占 3 行
+    last_row = 3 + BLOCK_SIZE + footer_rows  # 标题/信息/表头 + 64 行数据 + 末尾落筒信息
 
     for r, row in enumerate(build_form_rows(task, bindings, include_unbound), start=1):
         ws.append(row)
 
-    # 合并单元格：标题、信息行、各区块「原丝位号及日期」表头、末行落筒信息
+    # 合并单元格：标题、信息行、各区块「原丝位号及日期」表头、末尾每行落筒信息
     ws.merge_cells(f"A1:{last_col}1")
     ws.merge_cells(f"A2:{last_col}2")
     for block_idx in range(blocks):
         c1 = get_column_letter(block_idx * 3 + 2)
         c2 = get_column_letter(block_idx * 3 + 3)
         ws.merge_cells(f"{c1}3:{c2}3")
-        ws.merge_cells(f"{c1}{last_row}:{c2}{last_row}")
+        # 末尾每个落筒标签行也按区块合并「原丝位号及日期」两列
+        for i in range(footer_rows):
+            r = last_row - footer_rows + 1 + i
+            ws.merge_cells(f"{c1}{r}:{c2}{r}")
 
     def apply_border(min_row, max_row, min_col, max_col, border):
         for r in range(min_row, max_row + 1):
@@ -236,7 +244,8 @@ def export_excel(task: dict, bindings: list[dict], output_dir: str | Path,
         ws.row_dimensions[r].height = 17
         for c in range(1, cols + 1):
             cell = ws.cell(row=r, column=c)
-            cell.font = font_bold if r == last_row else font_body
+            # 末尾落筒信息行（3 行）加粗
+            cell.font = font_bold if r > last_row - footer_rows else font_body
             cell.alignment = center
             cell.border = grid
 

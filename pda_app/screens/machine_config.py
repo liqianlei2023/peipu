@@ -38,6 +38,9 @@ class MachineConfigScreen(Screen):
         row.add_widget(self.spindle)
         row.add_widget(self.spindle_custom)
         form.add_widget(row)
+        form.add_widget(left_label("备注（可选）", height=dp(26), font_size="14sp", color=TEXT_SUB))
+        self.note = make_input(hint_text="如 1号车间 / 备用机", font_size="17sp")
+        form.add_widget(self.note)
         form.add_widget(make_button("保存机台", self.save_machine))
         body.add_widget(form)
 
@@ -61,7 +64,8 @@ class MachineConfigScreen(Screen):
             row = SolidBox(spacing=dp(6), size_hint_y=None, height=dp(56),
                            padding=[dp(8), dp(4)], background_color=CARD_ALT)
             status = "启用" if m["active"] else "停用"
-            row.add_widget(left_label(f"{m['code']}  ·  {m['spindle_count']}锭  ·  {status}",
+            note_text = f"  ·  {m['note']}" if m.get("note") else ""
+            row.add_widget(left_label(f"{m['code']}  ·  {m['spindle_count']}锭  ·  {status}{note_text}",
                                       font_size="16sp"))
             edit = flat_button_style(Button(text="编辑", size_hint_x=None, width=dp(66),
                                             font_size="15sp", bold=True), MUTED)
@@ -78,6 +82,7 @@ class MachineConfigScreen(Screen):
         self.code.text = machine["code"]
         self.spindle.text = str(machine["spindle_count"]) if str(machine["spindle_count"]) in self.spindle.values else "自定义"
         self.spindle_custom.text = "" if self.spindle.text != "自定义" else str(machine["spindle_count"])
+        self.note.text = machine.get("note", "") or ""
 
     def toggle_active(self, machine: dict):
         code = machine["code"]
@@ -97,11 +102,13 @@ class MachineConfigScreen(Screen):
         try:
             raw = self.spindle_custom.text.strip() if self.spindle.text == "自定义" else self.spindle.text
             count = int(raw)
-            app().db.save_machine(code, count)
+            note = self.note.text.strip()
+            app().db.save_machine(code, count, note)
         except (ValueError, TypeError) as exc:
             show_message("输入有误", str(exc))
             return
         self.code.text = ""
         self.spindle_custom.text = ""
+        self.note.text = ""
         self.refresh()
         show_message("已保存", f"机台 {code}（{count}锭）已保存", bg=(0.086, 0.620, 0.345, 1))

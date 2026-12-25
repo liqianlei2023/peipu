@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "pda_app" / "core"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from db import Database
-from exporter import export_csv, export_excel, export_table
+from exporter import build_form_rows, export_csv, export_excel, export_table
 from helpers import read_table_rows
 from qr_parser import parse_qr
 from rack import build_groups, group_label, resume_position, spindle_info
@@ -103,7 +103,7 @@ class TestDatabaseAndExport(unittest.TestCase):
                     export_table(task, bindings, tmp),
                 ):
                     rows = read_table_rows(path)
-                    self.assertEqual(len(rows), 68)  # 标题 + 信息 + 表头 + 64 行 + 落筒信息
+                    self.assertEqual(len(rows), 70)  # 标题 + 信息 + 表头 + 64 行 + 3 行落筒信息
                     self.assertEqual(len(rows[0]), 18)  # 384 锭 = 6 区块 × 3 列
                     self.assertEqual(rows[0][0], "原丝锭位记录跟踪表")
                     info = rows[1][0]
@@ -121,11 +121,10 @@ class TestDatabaseAndExport(unittest.TestCase):
                     self.assertEqual(rows[4][0], "2")
                     self.assertEqual(rows[4][1], "L3-39#-11")
                     self.assertEqual(rows[4][2], "2026/12/20")
-                    self.assertEqual(rows[-1][:9], [
-                        "第一批落筒日期时间", "", "",
-                        "落筒班别/班次", "", "",
-                        "第一批落筒重量", "", "",
-                    ])
+                    # 末尾 3 行落筒信息：每行一个标签跨所有区块
+                    self.assertEqual(rows[-3][0], "第一批落筒日期时间")
+                    self.assertEqual(rows[-2][0], "落筒班别/班次")
+                    self.assertEqual(rows[-1][0], "第一批落筒重量")
 
                 # 显式验证 Excel 路径与「扫码明细」追溯工作表（有 openpyxl 时）
                 try:
@@ -133,7 +132,7 @@ class TestDatabaseAndExport(unittest.TestCase):
                 except ImportError:
                     pass
                 else:
-                    self.assertEqual(len(read_table_rows(xlsx)), 68)
+                    self.assertEqual(len(read_table_rows(xlsx)), 70)
                     details = read_table_rows(xlsx, "扫码明细")
                     self.assertEqual(len(details), 385)
                     self.assertIn("落次", details[0])
@@ -142,6 +141,27 @@ class TestDatabaseAndExport(unittest.TestCase):
                     self.assertEqual(details[2][12], "L3-39#-11")
                     self.assertEqual(details[2][13], "2026/12/20")
                     self.assertEqual(details[2][14], "06")
+            finally:
+                db.close()
+
+    def test_288_no_phantom_spindles(self):
+        """288 锭导出表不应出现超过 288 的锭号（避免统计员误判为漏扫）。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "pda.db")
+            try:
+                db.save_machine("A05", 288)
+                task = db.create_task("A05", 288, "张三")
+                task = db.get_task(task["id"])
+                rows = build_form_rows(task, [], tmp)
+                # 收集所有数据行里的锭号
+                spindle_nos = []
+                for r in rows[3:3 + 64]:
+                    for i in range(0, len(r), 3):
+                        if r[i]:
+                            spindle_nos.append(int(r[i]))
+                self.assertEqual(max(spindle_nos), 288)
+                self.assertNotIn(289, spindle_nos)
+                self.assertNotIn(320, spindle_nos)
             finally:
                 db.close()
 

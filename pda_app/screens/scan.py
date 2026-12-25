@@ -136,6 +136,10 @@ class ScanScreen(Screen):
     def refresh(self):
         if not self.task:
             return
+        # 全部扫完后 group_index 会等于组数，此处兜底防止越界
+        if self.group_index >= len(self.groups):
+            self.group_index = len(self.groups) - 1
+            self.slot_index = 3
         db = app().db
         bound = {b["spindle_no"]: b for b in db.get_bindings(self.task["id"])}
         total = self.task["spindle_count"]
@@ -187,12 +191,13 @@ class ScanScreen(Screen):
             return
         self.on_scan(text)
 
-    def on_scan(self, text: str):
+    def on_scan(self, text: str) -> bool:
+        """处理一次扫码，返回 True 表示已成功绑定（用于触发震动反馈）。"""
         if not self.task or self.paused:
-            return
+            return False
         if self.group_index >= len(self.groups):
             show_message("提示", "本机台已全部扫完，请点「结束并导出表格」")
-            return
+            return False
         target = self.groups[self.group_index][self.slot_index]
         qr = parse_qr(text)
         db = app().db
@@ -204,12 +209,13 @@ class ScanScreen(Screen):
                 f"该二维码已绑定在 {previous['spindle_no']} 号锭位，是否改绑到 {target} 号？",
                 lambda: self.do_bind(target, qr.to_dict()) if qr.valid else self.open_manual_popup(target, qr.raw),
             )
-            return
+            return False
 
         if not qr.valid:
             self.open_manual_popup(target, qr.raw)
-            return
+            return False
         self.do_bind(target, qr.to_dict())
+        return True
 
     def do_bind(self, spindle_no: int, qr_data: dict):
         db = app().db
@@ -230,7 +236,11 @@ class ScanScreen(Screen):
             self.slot_index = 0
             self.group_index += 1
             if self.group_index >= len(self.groups):
+                # 已扫完所有锭位，停在末组，避免后续 refresh 越界
+                self.group_index = len(self.groups) - 1
+                self.slot_index = 3
                 show_message("全部完成", "本机台所有锭位已扫完，请点「结束并导出表格」", bg=SUCCESS)
+                return
 
     def open_manual_popup(self, spindle_no: int, raw: str):
         from kivy.core.window import Window
