@@ -1,8 +1,20 @@
 @echo off
-chcp 65001 >nul
+setlocal
 cd /d "%~dp0server"
-echo æ­£åœ¨å¯åŠ¨åŠ å¼¹æŒ‚ä¸æ‰«ç ç»‘å®šè¡¨æ ¼æœåŠ¡...
-echo å¯åŠ¨åŽåœ¨æœ¬æœºæµè§ˆå™¨æ‰“å¼€ http://127.0.0.1:8000
-echo å…¶ä»–ç”µè„‘æˆ– PDA è¯·æ‰“å¼€ http://æœ¬ç”µè„‘IP:8000
+if not exist "server.py" (
+  echo [´íÎó] Î´ÕÒµ½ server\server.py£¬ÇëÈ·ÈÏ server ÎÄ¼þ¼ÐÓë bat ÔÚÍ¬Ò»Ä¿Â¼
+  pause
+  exit /b 1
+)
+where python >nul 2>nul
+if errorlevel 1 (
+  echo [´íÎó] Î´¼ì²âµ½ python ÃüÁî£¬ÇëÏÈ°²×° Python 3.10 »ò¸ü¸ß°æ±¾²¢¹´Ñ¡ Add python.exe to PATH
+  pause
+  exit /b 1
+)
+echo ÕýÔÚÆô¶¯¼Óµ¯¹ÒË¿É¨Âë°ó¶¨±í¸ñ·þÎñ...
+echo Æô¶¯ºóÔÚ±¾»úä¯ÀÀÆ÷´ò¿ª http://127.0.0.1:8000
+echo ÆäËûµçÄÔ»ò PDA Çë´ò¿ª http://±¾µçÄÔIP:8000
+echo ¹Ø±Õ±¾´°¿Ú¼´Í£Ö¹·þÎñ
 python server.py
 pause
