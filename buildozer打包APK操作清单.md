@@ -201,7 +201,9 @@ adb install -r "D:\...\dtubinding-1.0-arm64-v8a_armeabi-v7a-debug.apk"
 | 日志末尾是一大段 Google「SDK 许可协议」全文后退出码 1 | 无人值守环境（CI/脚本）里 buildozer 打印许可全文等键盘输入 y | `buildozer.spec` 的 `[app]` 段加 `android.accept_sdk_license = True` |
 | `No files were found with the provided path: pda_app/bin/*.apk` | 上一步编译实际失败了，产物没生成 | 先修编译步骤报错；本地看 `pda_app/bin/` 是否有 apk 再决定是否上传 |
 | `android.keystore = false` 导致签名异常 | buildozer 没有 `android.keystore` 这个配置项，`false` 会被当路径 | 删除该行，debug 包用默认 debug 签名即可 |
-| `ImportError: cannot import name 'capture_logging' from 'pip._internal.utils.logging'`，报错路径含 `venv/lib/python3.14` | p4a（2026 版默认 Python 3.14.2）把目标 site-packages 写进 `PYTHONPATH` 后调用 venv 里的 pip，pip 代码与子模块版本串味 | 在仓库根目录执行 `python tools/patch_p4a.py`（自动修改 `pda_app/.buildozer/android/platform/python-for-android/pythonforandroid/build.py`，给 pip 调用加 `PYTHONPATH=`），再重新 `buildozer -v android debug`；GitHub Actions 第 6b 步已自动完成 |
+| `ImportError: cannot import name 'capture_logging' from 'pip._internal.utils.logging'`，报错路径含 `venv/lib/python3.14` | p4a（2026 版默认 Python 3.14.2）把目标 site-packages 写进 `PYTHONPATH` 后调用 venv 里的 pip，pip 代码与子模块版本串味 | `pda_app/buildozer.spec` 钉 `p4a.commit = 3762c88c…`（Python 3.11.13 时代）并设 `p4a.source_dir` 指向打过补丁的 p4a（见下两条） |
+| `ModuleNotFoundError: No module named 'math'` + `ERROR Backend 'setuptools.build_meta:__legacy__' is not available`，日志里有 `python3 -m build --wheel` / `Creating isolated environment: venv+pip` | kivy、pyjnius 配方走 `PyProjectRecipe`，用 `python -m build` 构建 wheel；build 默认再建一层隔离虚拟环境，其 python 找不到 hostpython 的 C 扩展（`lib-dynload`），连 `math` 都导不进来 | `python tools/patch_p4a.py` 会给 `recipe.py` 的 `build_args` 加 `--no-isolation --skip-dependency-check`（并把 `wheel` 加入 hostpython 预装包），CI 第 6b 步已自动执行 |
+| 明明给 p4a 打了补丁，重新编译后报错却和没打一样 | buildozer 每次编译前都会 `git reset --hard p4a.commit`（`targets/android.py` 的 `_install_p4a`），工作区里的补丁被整体还原 | 在 `buildozer.spec` 的 **`[app]` 段**（必须，不能追加到文件末尾，否则落进 `[buildozer]` 段无效）加 `p4a.source_dir = <已打补丁的 p4a 绝对路径>`；buildozer 检测到该项就跳过 clone / reset，直接用这份 p4a。CI 第 6b 步自动写入并 grep 校验补丁在盘 |
 
 ---
 
