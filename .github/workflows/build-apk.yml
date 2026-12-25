@@ -61,6 +61,21 @@ jobs:
           pip install "cython<3" "buildozer==1.5.0"
           buildozer --version
 
+      - name: 6b. 预置 python-for-android 并打补丁（修复 p4a 内部 pip 版本串味）
+        working-directory: pda_app
+        run: |
+          # p4a 默认会把目标 site-packages 塞进 PYTHONPATH 再调 venv 里的 pip，
+          # hostpython 3.14 下会报 pip 子模块串味（cannot import name 'capture_logging'）。
+          # 先把 p4a 克隆到 buildozer 预期目录并打上补丁，buildozer 检测到目录已存在会直接复用。
+          P4A_DIR=.buildozer/android/platform/python-for-android
+          mkdir -p .buildozer/android/platform
+          if [ ! -d "$P4A_DIR/.git" ]; then
+            git clone -b master --single-branch --depth 1 \
+              https://github.com/kivy/python-for-android.git "$P4A_DIR"
+          fi
+          python3 ../tools/patch_p4a.py "$P4A_DIR"
+          grep -n "PYTHONPATH=" "$P4A_DIR/pythonforandroid/build.py" | head -n 6
+
       - name: 7. 编译 debug APK
         working-directory: pda_app
         env:
