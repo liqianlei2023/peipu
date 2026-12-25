@@ -83,6 +83,8 @@ jobs:
           grep -n "^version" "$P4A_DIR/pythonforandroid/recipes/python3/__init__.py" | head -n 2
           echo "--- 已打补丁的 pip 调用 ---"
           grep -n "PYTHONPATH= " "$P4A_DIR/pythonforandroid/build.py" | head -n 6
+          echo "--- 已打补丁的 python -m build（PyProjectRecipe 关闭隔离构建）---"
+          grep -n "no-isolation\|skip-dependency-check" "$P4A_DIR/pythonforandroid/recipe.py" | head -n 4
 
       - name: 7. 编译 debug APK
         working-directory: pda_app
@@ -116,14 +118,15 @@ jobs:
             exit 0
           fi
           # buildozer 失败时会在末尾打印 "# Command failed: ..." 和一大段 ENVIRONMENT 变量表，
-          # 真正的编译报错在 Command failed 之前，因此截取它前面 25 行合并成一条注解
+          # 真正的编译报错在 Command failed 之前，因此截取它前面 100 行合并成一条注解（分两段，避免被截断）
           LN=$(grep -n "Command failed" "$LOG" | tail -n 1 | cut -d: -f1)
           if [ -n "$LN" ]; then
-            START=$((LN - 25)); [ "$START" -lt 1 ] && START=1
-            MSG=$(sed -n "${START},${LN}p" "$LOG" | tr -d '\r' | sed 's/[[:space:]]\+/ /g' | tr '\n' '|' | cut -c1-3500)
-            echo "::error::COMMAND_FAILED_CONTEXT: ${MSG}"
+            START=$((LN - 100)); [ "$START" -lt 1 ] && START=1
+            MSG=$(sed -n "${START},${LN}p" "$LOG" | tr -d '\r' | sed 's/[[:space:]]\+/ /g' | tr '\n' '|')
+            echo "::error::COMMAND_FAILED_CONTEXT_A: $(printf '%s' "$MSG" | tail -c 4500)"
+            echo "::error::COMMAND_FAILED_CONTEXT_B: $(printf '%s' "$MSG" | head -c 4500)"
           else
-            MSG=$(tail -n 30 "$LOG" | tr -d '\r' | sed 's/[[:space:]]\+/ /g' | tr '\n' '|' | cut -c1-3500)
+            MSG=$(tail -n 60 "$LOG" | tr -d '\r' | sed 's/[[:space:]]\+/ /g' | tr '\n' '|' | cut -c1-4500)
             echo "::error::BUILD_LOG_TAIL: ${MSG}"
           fi
           echo "--- 日志中疑似报错的行 ---"
