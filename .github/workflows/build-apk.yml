@@ -29,15 +29,21 @@ jobs:
 
       - name: 4. 安装系统编译依赖
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          # 源更新带重试并容错：GitHub 托管机偶发第三方源自带 404 导致 update 返回非零
+          sudo apt-get update -o Acquire::Retries=5 || sudo apt-get update || true
+          # 核心编译依赖（缺一不可，失败会在此明确报错）
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             git zip unzip autoconf libtool pkg-config \
             zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 \
             cmake libffi-dev libssl-dev automake autopoint gettext \
-            build-essential ccache \
-            libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev libsdl2-ttf-dev \
-            libgstreamer1.0-dev gstreamer1.0-plugins-base \
-            libgles2-mesa-dev libgl1-mesa-dev
+            build-essential ccache
+          # 图形/多媒体头文件：逐个安装，个别包不可用时只告警不中断整个任务
+          for pkg in libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev libsdl2-ttf-dev \
+                     libgstreamer1.0-dev gstreamer1.0-plugins-base \
+                     libgles2-mesa-dev libgl1-mesa-dev; do
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$pkg" \
+              || echo "WARN: 图形依赖 $pkg 安装失败（继续）"
+          done
 
       - name: 5. 缓存 buildozer 下载目录（SDK / NDK / Gradle）
         uses: actions/cache@v4
