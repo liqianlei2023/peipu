@@ -77,6 +77,16 @@ jobs:
             git -C "$P4A_DIR" checkout -q -B master FETCH_HEAD
           fi
           python3 ../tools/patch_p4a.py "$P4A_DIR"
+          # 关键：buildozer 在编译前会 `git reset --hard p4a.commit`，把工作区里打好的补丁全部还原！
+          # 用 p4a.source_dir 指向我们这份已打补丁的 p4a，buildozer 检测到该项后不再 clone / reset。
+          P4A_ABS="$(pwd)/$P4A_DIR"
+          if grep -q "^p4a.source_dir" buildozer.spec; then
+            sed -i "s|^p4a.source_dir.*|p4a.source_dir = $P4A_ABS|" buildozer.spec
+          else
+            printf '\np4a.source_dir = %s\n' "$P4A_ABS" >> buildozer.spec
+          fi
+          echo "--- buildozer.spec 中的 p4a 配置 ---"
+          grep -n "^p4a\." buildozer.spec
           echo "--- p4a 当前提交 ---"
           git -C "$P4A_DIR" log --oneline -n 1
           echo "--- python3 配方版本 ---"
