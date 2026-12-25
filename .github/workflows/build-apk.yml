@@ -65,8 +65,12 @@ jobs:
         working-directory: pda_app
         env:
           TERM: dumb
+          NO_COLOR: "1"
         run: |
+          # 关键：开启 pipefail，否则 buildozer 失败会被 tee 的成功返回码掩盖
+          set -o pipefail
           buildozer -v android debug 2>&1 | tee build.log
+          echo "--- bin 目录产物 ---"
           ls -lh bin/
 
       - name: 8. 上传 APK（Actions 页面底部 Artifacts 下载）
@@ -76,10 +80,29 @@ jobs:
           path: pda_app/bin/*.apk
           if-no-files-found: error
 
-      - name: 9. 失败时也保存完整日志（便于排查）
+      - name: 9. 失败时把关键报错写入注解（便于快速定位）
+        if: failure()
+        run: |
+          echo "--- pda_app 目录 ---"
+          ls -la pda_app || true
+          echo "--- bin 目录 ---"
+          ls -la pda_app/bin 2>/dev/null || echo "bin 目录不存在"
+          if [ -f pda_app/build.log ]; then
+            echo "--- build.log 末尾 40 行 ---"
+            tail -n 40 pda_app/build.log
+            echo "=== 以下为注入到 GitHub 注解的关键报错 ==="
+            tail -n 25 pda_app/build.log | tr -d '\r' | sed 's/^/::error::/' | cut -c1-600
+          else
+            echo "::error::未找到 pda_app/build.log，buildozer 可能在启动前就失败"
+          fi
+
+      - name: 10. 失败时也保存完整日志（便于排查）
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: pda_app/build.log
+          path: |
+            pda_app/build.log
+            pda_app/.buildozer/android/platform/build-*/build.log
+            pda_app/.buildozer/android/platform/build-*/dists/*/build.log
           if-no-files-found: ignore
