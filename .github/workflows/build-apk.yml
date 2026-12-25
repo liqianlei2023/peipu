@@ -61,20 +61,28 @@ jobs:
           pip install "cython<3" "buildozer==1.5.0"
           buildozer --version
 
-      - name: 6b. 预置 python-for-android 并打补丁（修复 p4a 内部 pip 版本串味）
+      - name: 6b. 预置 python-for-android 并打补丁（固定 Python 3.11 版 p4a）
         working-directory: pda_app
         run: |
-          # p4a 默认会把目标 site-packages 塞进 PYTHONPATH 再调 venv 里的 pip，
-          # hostpython 3.14 下会报 pip 子模块串味（cannot import name 'capture_logging'）。
-          # 先把 p4a 克隆到 buildozer 预期目录并打上补丁，buildozer 检测到目录已存在会直接复用。
+          # 1) 把 p4a 固定到 buildozer.spec 里 p4a.commit 指定的提交（Python 3.11.13 时代，3.14 之前），
+          #    路径与 buildozer 期望一致，检测到目录已存在且分支为 master 会直接复用。
+          # 2) 给 p4a 的 pip 调用打上 PYTHONPATH 清空补丁，避免 pip 子模块串味。
           P4A_DIR=.buildozer/android/platform/python-for-android
-          mkdir -p .buildozer/android/platform
+          P4A_COMMIT=3762c88c56e3443efb8eba2a02a2604b680240fd
+          mkdir -p "$P4A_DIR"
           if [ ! -d "$P4A_DIR/.git" ]; then
-            git clone -b master --single-branch --depth 1 \
-              https://github.com/kivy/python-for-android.git "$P4A_DIR"
+            git -C "$P4A_DIR" init -q
+            git -C "$P4A_DIR" remote add origin https://github.com/kivy/python-for-android.git
+            git -C "$P4A_DIR" fetch -q --depth 1 origin "$P4A_COMMIT"
+            git -C "$P4A_DIR" checkout -q -B master FETCH_HEAD
           fi
           python3 ../tools/patch_p4a.py "$P4A_DIR"
-          grep -n "PYTHONPATH=" "$P4A_DIR/pythonforandroid/build.py" | head -n 6
+          echo "--- p4a 当前提交 ---"
+          git -C "$P4A_DIR" log --oneline -n 1
+          echo "--- python3 配方版本 ---"
+          grep -n "^version" "$P4A_DIR/pythonforandroid/recipes/python3/__init__.py" | head -n 2
+          echo "--- 已打补丁的 pip 调用 ---"
+          grep -n "PYTHONPATH= " "$P4A_DIR/pythonforandroid/build.py" | head -n 6
 
       - name: 7. 编译 debug APK
         working-directory: pda_app
