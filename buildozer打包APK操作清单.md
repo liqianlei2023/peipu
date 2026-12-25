@@ -104,6 +104,7 @@ pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
 | `android.archs` | `arm64-v8a, armeabi-v7a` | 同时覆盖 64 位与 32 位 PDA；确定机型架构后可只留一个以减小体积 |
 | `android.permissions` | INTERNET, ACCESS_NETWORK_STATE, VIBRATE, CAMERA, 存储, WAKE_LOCK, FOREGROUND_SERVICE | 覆盖扫码、震动、离线存储、后台自动上传 |
 | `p4a.branch` | `master` | 若 master 编译异常，可删除此行改用 buildozer 默认分支重试 |
+| `android.accept_sdk_license` | `True` | **必须保留**：自动同意 Android SDK 许可；若缺少，无人值守环境（GitHub Actions、脚本）会打印许可全文等输入而失败 |
 
 - [ ] **4.2（可选）准备应用图标**：把 250×250 PNG 命名为 `icon.png` 放到 `pda_app/` 下，并在 spec 中增加 `icon.filename = icon.png`。不设置则用默认图标，不影响打包。
 
@@ -195,7 +196,11 @@ adb install -r "D:\...\dtubinding-1.0-arm64-v8a_armeabi-v7a-debug.apk"
 | 安装提示「应用未安装 / 与设备不兼容」 | CPU 架构或 Android 版本不匹配 | PDA 执行 `adb shell getprop ro.product.cpu.abi` 查看架构，确保 `android.archs` 包含它；确认 Android ≥ 9 |
 | aapt 报中文标题错误 | 个别 SDK 版本对中文 title 处理异常 | spec 中把 `title` 临时改为英文，打包成功后再评估 |
 | 安装完成后扫码无反应 | 扫描输出方式不是键盘模拟 | 按阶段 7.1 设置「键盘模拟 + Enter 结束符」 |
-| 后台自动上传被系统杀掉 | 电池优化限制 | 按阶段 7.3 加白名单并允许通知 |
+| 后台自动上传被系统被杀 | 电池优化限制 | 按阶段 7.3 加白名单并允许通知 |
+| 云端构建 20 多秒就"成功"却没 APK | `buildozer ... \| tee build.log` 的管道返回码取自 `tee`，掩盖了 buildozer 失败 | 先执行 `set -o pipefail` 再运行，或直接 `buildozer -v android debug`，看真实退出码 |
+| 日志末尾是一大段 Google「SDK 许可协议」全文后退出码 1 | 无人值守环境（CI/脚本）里 buildozer 打印许可全文等键盘输入 y | `buildozer.spec` 的 `[app]` 段加 `android.accept_sdk_license = True` |
+| `No files were found with the provided path: pda_app/bin/*.apk` | 上一步编译实际失败了，产物没生成 | 先修编译步骤报错；本地看 `pda_app/bin/` 是否有 apk 再决定是否上传 |
+| `android.keystore = false` 导致签名异常 | buildozer 没有 `android.keystore` 这个配置项，`false` 会被当路径 | 删除该行，debug 包用默认 debug 签名即可 |
 
 ---
 
