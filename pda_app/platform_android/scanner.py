@@ -1,24 +1,44 @@
 """Newland AIDC 硬件扫码接入（Android 9+）。
 
-支持两种模式，按现场设备设置选用：
-1. 键盘模拟模式（推荐，零 SDK 依赖）：扫描引擎把条码当作键盘输入 + 回车。
-   由 Kivy 层的 Window.on_key_down 统一捕获，不依赖输入框焦点，避免漏码。
-2. 广播模式：通过 pyjnius 注册 BroadcastReceiver，按设备配置的 action 接收。
-   常见 Newland action 见 BROADCAST_ACTIONS，可在机台设置中扩充。
+主通道：新大陆官方「API 广播」模式（模式 3）。
+App 启动时通过 ACTION_BAR_SCANCFG 主动把扫描引擎切到 API 广播输出，
+再监听官方广播 nlscan.action.SCANNER_RESULT，从 SCAN_BARCODE1 取条码。
+不依赖设备出厂设置、输入焦点或 Kivy/SDL2 的键盘事件，避免「有滴声但无数据」。
 
-摄像头扫码作为备用（需安装zxing/camera 权限，本临时方案默认走硬件扫描头）。
+兼容通道：
+- 键盘模拟模式（模式 2）：由 Kivy 层 Window.on_key_down 捕获键盘输入 + 回车。
+- 其它厂商广播 action：保留常见兼容项，便于外接或换机时排障。
+
+摄像头扫码作为备用（需集成解码库并动态申请 CAMERA 权限，本临时方案默认走硬件扫描头）。
 """
 
 import time
 from typing import Callable
 
 LAST_SCAN = {"text": "", "ts": 0.0}
+LAST_SOURCE = {"name": "待检测（已启用新大陆官方广播）"}
+
+# 新大陆官方 API（Newland Android PDA API Handbook / ScanDemo）
+NEWLAND_SCAN_RESULT_ACTION = "nlscan.action.SCANNER_RESULT"
+NEWLAND_SCAN_CFG_ACTION = "ACTION_BAR_SCANCFG"
+NEWLAND_SCAN_MODE_API = 3  # 1=填入EditText(出厂默认) 2=模拟键盘 3=API广播
+
 BROADCAST_ACTIONS = [
+    NEWLAND_SCAN_RESULT_ACTION,
     "com.newland.scanner.action.SCAN_RESULT",
     "android.intent.action.SCANRESULT",
     "com.symbol.datawedge.api.RESULT_ACTION",
 ]
-EXTRA_KEYS = ["barcode", "data", "scannerdata", "value", "code"]
+EXTRA_KEYS = [
+    "SCAN_BARCODE1",
+    "SCAN_BARCODE2",
+    "barcode",
+    "data",
+    "scannerdata",
+    "value",
+    "code",
+    "android.intent.extra.TEXT",
+]
 
 
 def dedup_scan(text: str, interval: float = 0.35) -> bool:
@@ -34,6 +54,42 @@ def dedup_scan(text: str, interval: float = 0.35) -> bool:
     return True
 
 
+def mark_scan_source(name: str) -> None:
+    """记录最近一次扫码来源，供扫码页提示与现场排障。"""
+    LAST_SOURCE["name"] = name
+
+
+def _schedule_on_main(fn: Callable[[], None]) -> None:
+    """Android 广播回调运行在系统主线程，切回 Kivy 主线程再更新界面。"""
+    try:
+        from kivy.clock import Clock
+
+        Clock.schedule_once(lambda dt: fn(), 0)
+    except Exception:
+        fn()
+
+
+def configure_newland_scanner() -> bool:
+    """下发新大陆官方配置广播，把扫描引擎切到 API 广播输出（模式 3）。
+
+    重复下发幂等；非 Android 环境静默返回 False。
+    """
+    try:
+        from jnius import autoclass
+
+        Intent = autoclass("android.content.Intent")
+        context = autoclass("org.kivy.android.PythonActivity").mActivity
+        intent = Intent(NEWLAND_SCAN_CFG_ACTION)
+        intent.putExtra("EXTRA_SCAN_POWER", 1)
+        intent.putExtra("EXTRA_SCAN_MODE", NEWLAND_SCAN_MODE_API)
+        intent.putExtra("EXTRA_SCAN_AUTOENT", 0)
+        intent.putExtra("EXTRA_SCAN_NOTY_SND", 1)
+        context.sendBroadcast(intent)
+        return True
+    except Exception:
+        return False
+
+
 def vibrate(duration_ms: int = 120) -> None:
     """扫码成功触觉反馈；非 Android 环境静默忽略。"""
     try:
@@ -47,12 +103,16 @@ def vibrate(duration_ms: int = 120) -> None:
         pass
 
 
-def install_broadcast_receiver(on_scan: Callable[[str], None]) -> None:
-    """注册 Android 广播接收器（仅 Android 环境生效，需现场确认 action）。"""
+def install_broadcast_receiver(on_scan: Callable[[str], None]):
+    """注册 Android 广播接收器（仅 Android 环境生效）。
+
+    返回值必须由调用方长期持有，否则 PythonJavaClass 可能被 GC 回收导致漏收广播。
+    """
     try:
         from jnius import autoclass, PythonJavaClass, java_method
 
         IntentFilter = autoclass("android.content.IntentFilter")
+        Context = autoclass("android.content.Context")
         context = autoclass("org.kivy.android.PythonActivity").mActivity
 
         class ScanReceiver(PythonJavaClass):
@@ -60,18 +120,47 @@ def install_broadcast_receiver(on_scan: Callable[[str], None]) -> None:
 
             @java_method("(Landroid/content/Context;Landroid/content/Intent;)V")
             def onReceive(self, ctx, intent):
-                for key in EXTRA_KEYS:
+                try:
+                    # 新大陆广播带 SCAN_STATE（ok/fail）：失败帧不处理
                     try:
-                        value = intent.getStringExtra(key)
-                        if value and dedup_scan(value):
-                            on_scan(value)
-                            return
+                        state = intent.getStringExtra("SCAN_STATE")
                     except Exception:
-                        continue
+                        state = None
+                    if state is not None and str(state).lower() != "ok":
+                        return
+                    for key in EXTRA_KEYS:
+                        try:
+                            value = intent.getStringExtra(key)
+                        except Exception:
+                            continue
+                        if not value:
+                            continue
+                        code = str(value).replace("\r", "").replace("\n", "").strip()
+                        if code and dedup_scan(code):
+                            action = ""
+                            try:
+                                action = str(intent.getAction() or "")
+                            except Exception:
+                                pass
+                            mark_scan_source(f"广播 · {action or NEWLAND_SCAN_RESULT_ACTION}")
+                            _schedule_on_main(lambda text=code: on_scan(text))
+                            return
+                except Exception:
+                    return
 
         receiver = ScanReceiver()
         for action in BROADCAST_ACTIONS:
-            context.registerReceiver(receiver, IntentFilter(action))
+            filt = IntentFilter(action)
+            try:
+                if hasattr(Context, "RECEIVER_EXPORTED"):  # Android 13+ 必须显式声明
+                    context.registerReceiver(receiver, filt, Context.RECEIVER_EXPORTED)
+                else:
+                    context.registerReceiver(receiver, filt)
+            except Exception:
+                try:
+                    context.registerReceiver(receiver, filt, 2)
+                except Exception:
+                    pass
         return receiver
     except Exception:
         return None

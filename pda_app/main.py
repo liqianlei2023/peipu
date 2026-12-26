@@ -26,8 +26,10 @@ from kivy.uix.textinput import TextInput
 from db import Database
 from paths import get_export_dir, request_storage_permission
 from scanner import (
+    configure_newland_scanner,
     dedup_scan,
     install_broadcast_receiver,
+    mark_scan_source,
     show_foreground_notification,
     vibrate,
 )
@@ -48,6 +50,7 @@ class BindingApp(App):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._wedge_buf = ""
+        self._scan_receiver = None
         self._syncing = False
         self.current_user = ""
         self.active_task = None
@@ -79,7 +82,10 @@ class BindingApp(App):
         Window.bind(on_key_down=self._on_key_down)
         Clock.schedule_interval(self._auto_sync, 20)
         show_foreground_notification()
-        install_broadcast_receiver(self.dispatch_scan)
+        # 强引用持有 receiver，防止 PythonJavaClass 被 GC 回收导致广播静默失效
+        self._scan_receiver = install_broadcast_receiver(self.dispatch_scan)
+        # 延迟 1 秒下发官方配置，等系统扫描服务就绪；把引擎切到 API 广播输出（模式 3）
+        Clock.schedule_once(lambda dt: configure_newland_scanner(), 1.0)
         return self.sm
 
     # ---------- 键盘模拟模式：全局捕获扫描头输入 ----------
@@ -93,6 +99,7 @@ class BindingApp(App):
             text = self._wedge_buf
             self._wedge_buf = ""
             if text and dedup_scan(text):
+                mark_scan_source("键盘模拟")
                 self.dispatch_scan(text)
             return False
         if key == 8:  # Backspace

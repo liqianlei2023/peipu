@@ -17,6 +17,7 @@ from base import (
 from exporter import export_table
 from qr_parser import parse_qr
 from rack import build_groups, group_label, resume_position, spindle_info
+from scanner import LAST_SOURCE, configure_newland_scanner
 
 CARD_IDLE = (0.915, 0.938, 0.972, 1)
 CARD_ACTIVE = PRIMARY
@@ -74,12 +75,15 @@ class ScanScreen(Screen):
         cards_card.add_widget(self.cards_row)
         body.add_widget(cards_card)
 
-        # 提示条
-        tip_box = SolidBox(size_hint_y=None, height=dp(44), padding=[dp(10), dp(4)],
+        # 提示条（含扫码通道指示，便于现场确认广播/键盘链路）
+        tip_box = SolidBox(size_hint_y=None, height=dp(62), padding=[dp(10), dp(4)],
                            background_color=CARD_ALT)
         self.tip = left_label("扫描头对准二维码自动绑定；也可在下方手工录入条码",
                               height=dp(36), font_size="14sp", color=PRIMARY_DARK)
         tip_box.add_widget(self.tip)
+        self.channel_label = left_label(f"扫码通道：{LAST_SOURCE['name']}",
+                                        height=dp(20), font_size="11sp", color=TEXT_SUB)
+        tip_box.add_widget(self.channel_label)
         body.add_widget(tip_box)
 
         # 手工录入卡片
@@ -172,6 +176,14 @@ class ScanScreen(Screen):
                 card.color = WHITE if active else TEXT_SUB
                 card.text = f"{spindle}\n" + ("▶ 当前待扫" if active else "待扫")
 
+    def on_enter(self):
+        # 每次进入扫码页再幂等下发一次官方配置，防止设备重启或扫描服务复位后退回默认模式
+        configure_newland_scanner()
+        self.refresh_channel()
+
+    def refresh_channel(self):
+        self.channel_label.text = f"扫码通道：{LAST_SOURCE['name']}"
+
     # ---------- 扫码处理 ----------
     def select_slot(self, index: int):
         if not self.task:
@@ -193,6 +205,7 @@ class ScanScreen(Screen):
 
     def on_scan(self, text: str) -> bool:
         """处理一次扫码，返回 True 表示已成功绑定（用于触发震动反馈）。"""
+        self.refresh_channel()
         if not self.task or self.paused:
             return False
         if self.group_index >= len(self.groups):
