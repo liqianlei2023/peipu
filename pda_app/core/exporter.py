@@ -1,13 +1,19 @@
-"""单台机挂丝绑定表格导出：按「原丝锭位记录跟踪表」版式输出 .xlsx / .csv。
+"""单台机挂丝绑定表格导出：按「原丝锭位记录跟踪表」A4 标准打印版式输出 .xlsx / .csv。
 
-版式（与车间纸质表单一致）：
-  第 1 行：标题「原丝锭位记录跟踪表」（整行合并）
-  第 2 行：机号 / 投丝日期 / 投丝班别 / 班次 / 原丝规格 / 原丝批号
-  第 3 行：每 64 锭一个区块 → 锭号 | 原丝位号及日期（跨 2 列）
-  第 4 行起：64 行数据，区块并列排布；384 锭 = 6 区块，288 锭 = 5 区块，192 锭 = 3 区块
-  末    行：第一批落筒日期时间 / 落筒班别/班次 / 第一批落筒重量（按区块重复）
+打印版式（A4 纵向，每页 3 个 64 锭区块 = 192 锭，一页一张 A4）：
+  第 1 页：锭号   1-192（区块   1-64 /   65-128 /  129-192）
+  第 2 页：锭号 193-384（区块 193-256 /  257-320 /  321-384）
+  288 锭 = 2 页（第 2 页仅 193-288，超出锭位留空）；192 锭 = 1 页。
 
-Excel 另附「扫码明细」工作表，保留落次、二维码原文、扫码时间等完整追溯字段。
+  每页固定 70 行 × 9 列：
+    第 1 行：标题「原丝锭位记录跟踪表」（整行合并居中）
+    第 2 行：机号 / 投丝日期 / 投丝班别 / 班次 / 原丝规格 / 原丝批号（整行合并）
+    第 3 行：每 64 锭区块「锭号 | 原丝位号及日期（跨 2 列合并）」
+    第 4-67 行：64 行数据，每锭对应「卷绕机锭位号」与「日期」两格
+    第 68-70 行：第一批落筒日期时间 / 落筒班别班次 / 第一批落筒重量（每行整行合并，留空手填）
+
+Excel 设置了 A4 纵向、1 页宽自动高、页间手动分页符、打印区域与页脚页码，
+导出后直接打印即得两张 A4 表单；另附「扫码明细」工作表保留完整追溯字段。
 """
 
 import csv
@@ -17,11 +23,14 @@ from pathlib import Path
 
 from rack import build_groups, spindle_info
 
-BLOCK_SIZE = 64  # 每个区块 64 个锭号，与截图 1-64 / 65-128 / 129-192 一致
+BLOCK_SIZE = 64           # 每个区块 64 个锭号
+BLOCKS_PER_PAGE = 3       # 每页 3 个区块 = 192 锭
+SPINDLES_PER_PAGE = BLOCK_SIZE * BLOCKS_PER_PAGE
+FOOTER_LABELS = ["第一批落筒日期时间", "落筒班别/班次", "第一批落筒重量"]
+ROWS_PER_PAGE = 3 + BLOCK_SIZE + len(FOOTER_LABELS)  # 标题+信息+表头 + 64 行 + 3 行落筒 = 70
 
 TITLE = "原丝锭位记录跟踪表"
 BLOCK_HEADERS = ["锭号", "原丝位号及日期"]
-FOOTER_LABELS = ["第一批落筒日期时间", "落筒班别/班次", "第一批落筒重量"]
 
 # 「扫码明细」工作表字段（按行组扫描顺序，一行一个锭位）
 DETAIL_HEADERS = [
@@ -73,45 +82,63 @@ def block_count(spindle_count: int) -> int:
     return (spindle_count + BLOCK_SIZE - 1) // BLOCK_SIZE
 
 
+def page_block_groups(spindle_count: int) -> list[list[int]]:
+    """把 64 锭区块按每页 3 组分页，返回每页的区块索引列表。
+
+    384 锭 → [[0, 1, 2], [3, 4, 5]]；288 锭 → [[0, 1, 2], [3, 4]]。
+    """
+    total_blocks = block_count(int(spindle_count))
+    return [
+        list(range(start, min(start + BLOCKS_PER_PAGE, total_blocks)))
+        for start in range(0, total_blocks, BLOCKS_PER_PAGE)
+    ]
+
+
+def page_count(spindle_count: int) -> int:
+    return len(page_block_groups(spindle_count))
+
+
 def build_form_rows(task: dict, bindings: list[dict], include_unbound: bool = True) -> list[list[str]]:
-    """生成与截图一致的二维表格（合并单元格以首格文字 + 其余空格表示）。"""
+    """生成 A4 分页面向打印的二维表格（每页 70 行 × 9 列，合并格以首格文字 + 其余空格表示）。"""
     bound = {b["spindle_no"]: b for b in bindings}
     total = int(task["spindle_count"])
-    blocks = block_count(total)
-    cols = blocks * 3
+    pages = page_block_groups(total)
+    slots = min(BLOCKS_PER_PAGE, max((len(p) for p in pages), default=1))
+    cols = slots * 3
+    info = info_text(task, bindings)
 
     rows: list[list[str]] = []
-    title_row = [TITLE] + [""] * (cols - 1)
-    info_row = [info_text(task, bindings)] + [""] * (cols - 1)
-    head_row: list[str] = []
-    for _ in range(blocks):
-        head_row.extend(["锭号", "原丝位号及日期", ""])
-    rows.extend([title_row, info_row, head_row])
+    for page in pages:
+        rows.append([TITLE] + [""] * (cols - 1))
+        rows.append([info] + [""] * (cols - 1))
 
-    for row_no in range(BLOCK_SIZE):
-        data_row: list[str] = []
-        for block_idx in range(blocks):
-            spindle_no = block_idx * BLOCK_SIZE + row_no + 1
-            # 超过总锭数的格子（如 288 锭会多出 289~320）不写锭号，避免统计员误判为漏扫
-            if spindle_no > total:
-                data_row.extend(["", "", ""])
-                continue
-            b = bound.get(spindle_no)
-            if b is None and not include_unbound:
-                data_row.extend([str(spindle_no), "", ""])
-            else:
+        head_row: list[str] = []
+        for slot in range(slots):
+            head_row.extend(BLOCK_HEADERS + [""] if slot < len(page) else ["", "", ""])
+        rows.append(head_row)
+
+        for row_no in range(BLOCK_SIZE):
+            data_row: list[str] = []
+            for slot in range(slots):
+                if slot >= len(page):
+                    data_row.extend(["", "", ""])
+                    continue
+                # 超过总锭数的格子（如 288 锭会多出 289~320）不写锭号，避免误判为漏扫
+                spindle_no = page[slot] * BLOCK_SIZE + row_no + 1
+                if spindle_no > total:
+                    data_row.extend(["", "", ""])
+                    continue
+                b = bound.get(spindle_no) if include_unbound else None
                 data_row.extend([
                     str(spindle_no),
                     b.get("winder_position", "") if b else "",
                     b.get("date_text", "") if b else "",
                 ])
-        rows.append(data_row)
+            rows.append(data_row)
 
-    # 末行落筒信息：每个区块都重复 3 个标签（第一批落筒日期时间 / 落筒班别班次 / 第一批落筒重量），
-    # 每个标签占一行、跨所有区块，与纸质表单一致，便于后续手填。
-    for label in FOOTER_LABELS:
-        footer_row = [label] + [""] * (cols - 1)
-        rows.append(footer_row)
+        # 末尾 3 行落筒信息：每行一个标签，整行合并留空手填
+        for label in FOOTER_LABELS:
+            rows.append([f"{label}：________________________________"] + [""] * (cols - 1))
     return rows
 
 
@@ -154,7 +181,7 @@ def build_detail_rows(task: dict, bindings: list[dict], include_unbound: bool = 
 
 
 def build_rows(task: dict, bindings: list[dict], include_unbound: bool = True) -> list[list]:
-    """兼容旧调用：返回与截图一致的二维表格。"""
+    """兼容旧调用：返回 A4 分页面向打印的二维表格。"""
     return build_form_rows(task, bindings, include_unbound)
 
 
@@ -174,6 +201,8 @@ def export_excel(task: dict, bindings: list[dict], output_dir: str | Path,
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.page import PageMargins
+    from openpyxl.worksheet.pagebreak import Break
     from openpyxl.worksheet.properties import PageSetupProperties
 
     output_dir = Path(output_dir)
@@ -189,85 +218,102 @@ def export_excel(task: dict, bindings: list[dict], output_dir: str | Path,
     bottom_line = Border(bottom=thin)
     song = "宋体"
     font_title = Font(name=song, size=16, bold=True)
-    font_body = Font(name=song, size=10)
-    font_bold = Font(name=song, size=10, bold=True)
+    font_body = Font(name=song, size=9)
+    font_bold = Font(name=song, size=9, bold=True)
     center = Alignment(horizontal="center", vertical="center", wrap_text=True)
     left = Alignment(horizontal="left", vertical="center", indent=1)
 
-    blocks = block_count(int(task["spindle_count"]))
-    cols = blocks * 3
-    last_col = get_column_letter(cols)
-    footer_rows = len(FOOTER_LABELS)  # 末尾落筒信息占 3 行
-    last_row = 3 + BLOCK_SIZE + footer_rows  # 标题/信息/表头 + 64 行数据 + 末尾落筒信息
-
-    for r, row in enumerate(build_form_rows(task, bindings, include_unbound), start=1):
+    rows = build_form_rows(task, bindings, include_unbound)
+    for row in rows:
         ws.append(row)
 
-    # 合并单元格：标题、信息行、各区块「原丝位号及日期」表头、末尾每行落筒信息
-    ws.merge_cells(f"A1:{last_col}1")
-    ws.merge_cells(f"A2:{last_col}2")
-    for block_idx in range(blocks):
-        c1 = get_column_letter(block_idx * 3 + 2)
-        c2 = get_column_letter(block_idx * 3 + 3)
-        ws.merge_cells(f"{c1}3:{c2}3")
-        # 末尾每个落筒标签行也按区块合并「原丝位号及日期」两列
-        for i in range(footer_rows):
-            r = last_row - footer_rows + 1 + i
-            ws.merge_cells(f"{c1}{r}:{c2}{r}")
+    cols = len(rows[0])
+    last_col = get_column_letter(cols)
+    last_row = len(rows)
+    pages = page_block_groups(int(task["spindle_count"]))
+    slots = cols // 3
+    footer_rows = len(FOOTER_LABELS)
 
-    def apply_border(min_row, max_row, min_col, max_col, border):
+    def apply_border(min_row, max_row, border):
         for r in range(min_row, max_row + 1):
-            for c in range(min_col, max_col + 1):
+            for c in range(1, cols + 1):
                 ws.cell(row=r, column=c).border = border
 
-    # 标题与信息行仅保留下边框（与截图一致），其余区域全框线
-    apply_border(1, 1, 1, cols, bottom_line)
-    apply_border(2, 2, 1, cols, bottom_line)
-    apply_border(3, last_row, 1, cols, grid)
+    # 逐页设置合并单元格、边框、行高；每页独立拥有完整标题、信息行、表头与 3 行落筒信息
+    for page_idx, page in enumerate(pages):
+        start = page_idx * ROWS_PER_PAGE + 1
+        title_r, info_r, head_r = start, start + 1, start + 2
+        first_data, last_data = start + 3, start + 2 + BLOCK_SIZE
+        footer_start = last_data + 1
+        footer_end = footer_start + footer_rows - 1
 
-    ws["A1"].font = font_title
-    ws["A1"].alignment = center
-    ws.row_dimensions[1].height = 32
+        ws.merge_cells(f"A{title_r}:{last_col}{title_r}")
+        ws.merge_cells(f"A{info_r}:{last_col}{info_r}")
+        for r in range(footer_start, footer_end + 1):
+            ws.merge_cells(f"A{r}:{last_col}{r}")
 
-    ws["A2"].font = font_body
-    ws["A2"].alignment = left
-    ws.row_dimensions[2].height = 22
+        # 每个区块的「原丝位号及日期」跨 2 列合并
+        for slot in range(min(len(page), slots)):
+            c1 = get_column_letter(slot * 3 + 2)
+            c2 = get_column_letter(slot * 3 + 3)
+            ws.merge_cells(f"{c1}{head_r}:{c2}{head_r}")
 
-    for c in range(1, cols + 1):
-        cell = ws.cell(row=3, column=c)
-        cell.font = font_bold
-        cell.alignment = center
-        cell.border = grid
-    ws.row_dimensions[3].height = 22
+        apply_border(title_r, info_r, bottom_line)
+        apply_border(head_r, footer_end, grid)
 
-    for r in range(4, last_row + 1):
-        ws.row_dimensions[r].height = 17
+        ws.cell(row=title_r, column=1).font = font_title
+        ws.cell(row=title_r, column=1).alignment = center
+        ws.row_dimensions[title_r].height = 24
+
+        ws.cell(row=info_r, column=1).font = font_body
+        ws.cell(row=info_r, column=1).alignment = left
+        ws.row_dimensions[info_r].height = 19
+
         for c in range(1, cols + 1):
-            cell = ws.cell(row=r, column=c)
-            # 末尾落筒信息行（3 行）加粗
-            cell.font = font_bold if r > last_row - footer_rows else font_body
+            cell = ws.cell(row=head_r, column=c)
+            cell.font = font_bold
             cell.alignment = center
-            cell.border = grid
+        ws.row_dimensions[head_r].height = 20
 
-    for block_idx in range(blocks):
-        base = block_idx * 3
-        ws.column_dimensions[get_column_letter(base + 1)].width = 8
-        ws.column_dimensions[get_column_letter(base + 2)].width = 22
-        ws.column_dimensions[get_column_letter(base + 3)].width = 15
+        for r in range(first_data, last_data + 1):
+            ws.row_dimensions[r].height = 10
+            for c in range(1, cols + 1):
+                cell = ws.cell(row=r, column=c)
+                cell.font = font_body
+                cell.alignment = center
 
-    ws.freeze_panes = "A4"
-    ws.page_setup.orientation = "landscape"
+        for r in range(footer_start, footer_end + 1):
+            ws.cell(row=r, column=1).font = font_bold
+            ws.cell(row=r, column=1).alignment = left
+            ws.row_dimensions[r].height = 15
+
+    # 列宽按 A4 纵向 9 列（约 183mm）排布，保证一页宽内不缩放也清晰
+    for slot in range(slots):
+        base = slot * 3 + 1
+        ws.column_dimensions[get_column_letter(base)].width = 6
+        ws.column_dimensions[get_column_letter(base + 1)].width = 15
+        ws.column_dimensions[get_column_letter(base + 2)].width = 12
+
+    # A4 纵向标准打印：1 页宽、自动高，手动分页符保证每页恰好一组 192 锭
+    ws.page_setup.orientation = "portrait"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
-    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True, autoPageBreaks=False)
     ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 1
+    ws.page_setup.fitToHeight = 0
     ws.print_options.horizontalCentered = True
+    ws.page_margins = PageMargins(left=0.25, right=0.25, top=0.3, bottom=0.3,
+                                  header=0.1, footer=0.15)
+    ws.print_area = f"A1:{last_col}{last_row}"
+    ws.oddFooter.center.text = "第 &P 页"
+    ws.oddFooter.center.size = 9
+    for page_idx in range(1, len(pages)):
+        ws.row_breaks.append(Break(id=page_idx * ROWS_PER_PAGE))
 
-    # 附完整追溯明细（含落次、二维码原文、扫码时间）
+    # 附完整追溯明细（含落次、二维码原文、扫码时间）；横向 A4 打印
     detail = wb.create_sheet("扫码明细")
     detail.append(DETAIL_HEADERS)
     for cell in detail[1]:
-        cell.font = font_bold
+        cell.font = Font(name=song, size=10, bold=True)
         cell.alignment = center
         cell.fill = PatternFill("solid", fgColor="DCE6F1")
     for row in build_detail_rows(task, bindings, include_unbound):
@@ -276,6 +322,11 @@ def export_excel(task: dict, bindings: list[dict], output_dir: str | Path,
     for i, width in enumerate(widths, start=1):
         detail.column_dimensions[get_column_letter(i)].width = width
     detail.freeze_panes = "A2"
+    detail.page_setup.orientation = "landscape"
+    detail.page_setup.paperSize = detail.PAPERSIZE_A4
+    detail.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    detail.page_setup.fitToWidth = 1
+    detail.page_setup.fitToHeight = 0
 
     wb.save(path)
     return path

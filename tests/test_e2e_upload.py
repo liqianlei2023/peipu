@@ -71,13 +71,15 @@ class TestE2E(unittest.TestCase):
                     saved = tmp / ("downloaded" + Path(items[0]["file_name"]).suffix)
                     saved.write_bytes(content)
                     rows = read_table_rows(saved)
-                    self.assertEqual(len(rows), 70)
+                    self.assertEqual(len(rows), 140)  # A4 两页 × 70 行
                     self.assertEqual(rows[0][0], "原丝锭位记录跟踪表")
+                    self.assertEqual(rows[70][0], "原丝锭位记录跟踪表")
                     self.assertIn("机号：A03", rows[1][0])
                     self.assertIn("投丝日期：2026/12/20", rows[1][0])
                     self.assertIn("原丝规格：368dt/288F", rows[1][0])
                     self.assertIn("原丝批号：P4015", rows[1][0])
                     self.assertEqual(rows[4][:3], ["2", "L3-39#-11", "2026/12/20"])
+                    self.assertEqual(rows[73][0], "193")
                     if saved.suffix.lower() == ".xlsx":
                         details = read_table_rows(saved, "扫码明细")
                         self.assertEqual(len(details), 385)

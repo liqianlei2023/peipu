@@ -97,34 +97,39 @@ class TestDatabaseAndExport(unittest.TestCase):
                 task = db.get_task(task["id"])
                 bindings = db.get_bindings(task["id"])
 
-                # 无论装没装 openpyxl，主表都能按「原丝锭位记录跟踪表」版式导出并读回
+                # 无论装没装 openpyxl，主表都能按 A4 两页打印版式导出并读回
                 for path in (
                     export_csv(task, bindings, tmp),
                     export_table(task, bindings, tmp),
                 ):
                     rows = read_table_rows(path)
-                    self.assertEqual(len(rows), 70)  # 标题 + 信息 + 表头 + 64 行 + 3 行落筒信息
-                    self.assertEqual(len(rows[0]), 18)  # 384 锭 = 6 区块 × 3 列
-                    self.assertEqual(rows[0][0], "原丝锭位记录跟踪表")
-                    info = rows[1][0]
-                    self.assertIn("机号：A03", info)
-                    self.assertIn("投丝日期：2026/12/20", info)
-                    self.assertIn("原丝规格：368dt/288F", info)
-                    self.assertIn("原丝批号：P4015", info)
-                    self.assertIn("投丝班别：________", info)
-                    self.assertIn("班次：________", info)
-                    self.assertEqual(rows[2][:6], ["锭号", "原丝位号及日期", "", "锭号", "原丝位号及日期", ""])
-                    self.assertEqual(rows[3][0], "1")
-                    self.assertEqual(rows[3][3], "65")
-                    self.assertEqual(rows[3][6], "129")
-                    # 2 号锭位已绑定：原丝位号及日期落在第 1 区块的第 2 数据行
+                    self.assertEqual(len(rows), 140)  # 2 页 × (标题+信息+表头+64 行+3 行落筒)
+                    self.assertEqual(len(rows[0]), 9)  # 每页 3 区块 × 3 列
+                    for page_start, first_spindle in ((0, 1), (70, 193)):
+                        self.assertEqual(rows[page_start][0], "原丝锭位记录跟踪表")
+                        info = rows[page_start + 1][0]
+                        self.assertIn("机号：A03", info)
+                        self.assertIn("投丝日期：2026/12/20", info)
+                        self.assertIn("原丝规格：368dt/288F", info)
+                        self.assertIn("原丝批号：P4015", info)
+                        self.assertIn("投丝班别：________", info)
+                        self.assertIn("班次：________", info)
+                        self.assertEqual(rows[page_start + 2][:9], [
+                            "锭号", "原丝位号及日期", "",
+                            "锭号", "原丝位号及日期", "",
+                            "锭号", "原丝位号及日期", "",
+                        ])
+                        self.assertEqual(rows[page_start + 3][0], str(first_spindle))
+                        self.assertEqual(rows[page_start + 3][3], str(first_spindle + 64))
+                        self.assertEqual(rows[page_start + 3][6], str(first_spindle + 128))
+                        self.assertEqual(rows[page_start + 66][6], str(first_spindle + 191))
+                        # 末尾 3 行落筒信息：每行一个标签且整行合并
+                        for i, label in enumerate(("第一批落筒日期时间", "落筒班别/班次", "第一批落筒重量")):
+                            self.assertTrue(rows[page_start + 67 + i][0].startswith(label))
+                    # 2 号锭位已绑定：原丝位号及日期落在第 1 页第 1 区块的第 2 数据行
                     self.assertEqual(rows[4][0], "2")
                     self.assertEqual(rows[4][1], "L3-39#-11")
                     self.assertEqual(rows[4][2], "2026/12/20")
-                    # 末尾 3 行落筒信息：每行一个标签跨所有区块
-                    self.assertEqual(rows[-3][0], "第一批落筒日期时间")
-                    self.assertEqual(rows[-2][0], "落筒班别/班次")
-                    self.assertEqual(rows[-1][0], "第一批落筒重量")
 
                 # 显式验证 Excel 路径与「扫码明细」追溯工作表（有 openpyxl 时）
                 try:
@@ -132,7 +137,7 @@ class TestDatabaseAndExport(unittest.TestCase):
                 except ImportError:
                     pass
                 else:
-                    self.assertEqual(len(read_table_rows(xlsx)), 70)
+                    self.assertEqual(len(read_table_rows(xlsx)), 140)
                     details = read_table_rows(xlsx, "扫码明细")
                     self.assertEqual(len(details), 385)
                     self.assertIn("落次", details[0])
@@ -153,17 +158,68 @@ class TestDatabaseAndExport(unittest.TestCase):
                 task = db.create_task("A05", 288, "张三")
                 task = db.get_task(task["id"])
                 rows = build_form_rows(task, [], tmp)
-                # 收集所有数据行里的锭号
+                # 收集两页所有数据行里的锭号
                 spindle_nos = []
-                for r in rows[3:3 + 64]:
-                    for i in range(0, len(r), 3):
-                        if r[i]:
-                            spindle_nos.append(int(r[i]))
+                for page_start in (0, 70):
+                    for r in rows[page_start + 3:page_start + 67]:
+                        for i in range(0, len(r), 3):
+                            if r[i]:
+                                spindle_nos.append(int(r[i]))
                 self.assertEqual(max(spindle_nos), 288)
                 self.assertNotIn(289, spindle_nos)
                 self.assertNotIn(320, spindle_nos)
             finally:
                 db.close()
+
+    def test_a4_print_format(self):
+        """A4 两页打印：每页 3 组、标题/信息/表头/落筒按页合并、手动分页符与页宽设置。"""
+        try:
+            from openpyxl import load_workbook
+        except ImportError:
+            self.skipTest("未安装 openpyxl")
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            task = {"id": "print-demo", "machine_code": "A03", "spindle_count": 384,
+                    "operator": "张三", "created_at": "2026-12-25 12:05:00"}
+            bindings = []
+            for no in range(1, 385):
+                bindings.append({
+                    "spindle_no": no, "batch": "P4015", "spec": "368dt/288F",
+                    "winder_position": "L3-39#-11", "date_text": "2026/12/20",
+                    "drop_no": "06", "qr_raw": "P4015-368dt/288F-L3-39#-11-2026/12/20/06",
+                    "scanned_at": "2026-12-25 12:05:00", "remark": "",
+                })
+            path = export_excel(task, bindings, tmp)
+            wb = load_workbook(path)
+            ws = wb.active
+            self.assertEqual(ws.max_row, 140)
+            self.assertEqual(ws.max_column, 9)
+            self.assertEqual(ws.page_setup.orientation, "portrait")
+            self.assertEqual(str(ws.page_setup.paperSize), str(ws.PAPERSIZE_A4))
+            self.assertEqual(ws.page_setup.fitToWidth, 1)
+            self.assertEqual(ws.page_setup.fitToHeight, 0)
+            self.assertEqual([b.id for b in ws.row_breaks.brk], [70])
+            self.assertEqual(ws.print_area, "'原丝锭位记录跟踪表'!$A$1:$I$140")
+            merged = {str(r) for r in ws.merged_cells.ranges}
+            for expected in ("A1:I1", "A2:I2", "A68:I68", "A69:I69", "A70:I70",
+                             "B3:C3", "E3:F3", "H3:I3",
+                             "A71:I71", "A72:I72", "A138:I138", "A139:I139", "A140:I140",
+                             "B73:C73", "E73:F73", "H73:I73"):
+                self.assertIn(expected, merged)
+
+            # 288 锭同样两页，第 2 页仅到 288，超出锭位留空
+            task288 = dict(task, spindle_count=288)
+            path288 = export_excel(task288, bindings[:288], tmp)
+            ws288 = load_workbook(path288).active
+            self.assertEqual(ws288.max_row, 140)
+            self.assertEqual(ws288["A74"].value, "193")
+            self.assertEqual(ws288["D105"].value, "288")  # 第 2 区块 257-320 的第 32 行
+            self.assertIsNone(ws288["D137"].value)  # 超出 288 的锭位留空
+            self.assertIsNone(ws288["H137"].value)
+            self.assertIsNone(ws288["I137"].value)
+            self.assertEqual([b.id for b in ws288.row_breaks.brk], [70])
+            wb.close()
 
     def test_resume_progress(self):
         """断点恢复：扫 1、2 号退出后继续应从 3 号开始，重扫低号位不回退，旧库自动迁移。"""
