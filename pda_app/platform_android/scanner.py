@@ -72,7 +72,11 @@ def _schedule_on_main(fn: Callable[[], None]) -> None:
 def configure_newland_scanner() -> bool:
     """下发新大陆官方配置广播，把扫描引擎切到 API 广播输出（模式 3）。
 
-    重复下发幂等；非 Android 环境静默返回 False。
+    严格遵循官方手册：
+    - ACTION_BAR_SCANCFG 一次最多 3 个参数，这里只发 1 个（EXTRA_SCAN_MODE=3）；
+    - 绝不发送 EXTRA_SCAN_POWER，避免改动设备「开启扫码」总开关；
+    设备端已勾选开启扫码时，本广播只切换输出方式，不会关闭扫描引擎。
+    非 Android 环境静默返回 False。
     """
     try:
         from jnius import autoclass
@@ -80,10 +84,7 @@ def configure_newland_scanner() -> bool:
         Intent = autoclass("android.content.Intent")
         context = autoclass("org.kivy.android.PythonActivity").mActivity
         intent = Intent(NEWLAND_SCAN_CFG_ACTION)
-        intent.putExtra("EXTRA_SCAN_POWER", 1)
         intent.putExtra("EXTRA_SCAN_MODE", NEWLAND_SCAN_MODE_API)
-        intent.putExtra("EXTRA_SCAN_AUTOENT", 0)
-        intent.putExtra("EXTRA_SCAN_NOTY_SND", 1)
         context.sendBroadcast(intent)
         return True
     except Exception:

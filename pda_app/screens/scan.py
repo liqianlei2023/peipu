@@ -17,7 +17,7 @@ from base import (
 from exporter import export_table
 from qr_parser import parse_qr
 from rack import build_groups, group_label, resume_position, spindle_info
-from scanner import LAST_SOURCE, configure_newland_scanner
+from scanner import LAST_SOURCE
 
 CARD_IDLE = (0.915, 0.938, 0.972, 1)
 CARD_ACTIVE = PRIMARY
@@ -177,8 +177,8 @@ class ScanScreen(Screen):
                 card.text = f"{spindle}\n" + ("▶ 当前待扫" if active else "待扫")
 
     def on_enter(self):
-        # 每次进入扫码页再幂等下发一次官方配置，防止设备重启或扫描服务复位后退回默认模式
-        configure_newland_scanner()
+        # 不在这里下发扫描配置：反复下发 ACTION_BAR_SCANCFG 会干扰设备扫描开关，
+        # 配置只在 App 启动时下发一次（见 main.py）
         self.refresh_channel()
 
     def refresh_channel(self):

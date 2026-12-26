@@ -111,14 +111,14 @@ class TestNewlandScanner(unittest.TestCase):
         self.assertEqual(scanner.NEWLAND_SCAN_MODE_API, 3)
 
     def test_configure_switches_to_api_mode(self):
-        """启动配置广播必须把扫描引擎切到 API 广播输出（模式 3）。"""
+        """启动配置广播只切模式 3，不带 power 开关且不超过官方 3 参数上限。"""
         self.assertTrue(scanner.configure_newland_scanner())
         sent = FakeActivity.mActivity.broadcasts
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0].action, "ACTION_BAR_SCANCFG")
-        self.assertEqual(sent[0].extras["EXTRA_SCAN_POWER"], 1)
-        self.assertEqual(sent[0].extras["EXTRA_SCAN_MODE"], 3)
-        self.assertEqual(sent[0].extras["EXTRA_SCAN_AUTOENT"], 0)
+        self.assertEqual(sent[0].extras, {"EXTRA_SCAN_MODE": 3})
+        self.assertNotIn("EXTRA_SCAN_POWER", sent[0].extras)
+        self.assertLessEqual(len(sent[0].extras), 3)
 
     def test_receiver_registers_official_action_and_android13_flags(self):
         receiver = scanner.install_broadcast_receiver(lambda text: None)
